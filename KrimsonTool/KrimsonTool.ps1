@@ -445,20 +445,32 @@ $Global:panelChildForm.BackColor = $Global:ColorBgChildForm
 $KrimsonForm.Controls.Add($Global:panelChildForm)
 $Global:panelChildForm.BringToFront()
 
-# --- STEG 4: SIDOMENY (Läggs till ALLRA SIST för att skära av hörnen från topp till botten) ---
+# --- STEG 4: SIDOMENY (Dynamisk bredd efter längsta menytext, minst 185 px) ---
+$menuFont = New-Object System.Drawing.Font($Global:ThemeConfig.Typography.FontFamily, [float]$Global:ThemeConfig.Typography.FontSizeTitle)
+$maxTextWidth = 120
+foreach ($v in $Global:LoadedViews) {
+    $wMain = [System.Windows.Forms.TextRenderer]::MeasureText($v.MainMenu, $menuFont).Width
+    $wSub  = [System.Windows.Forms.TextRenderer]::MeasureText($v.SubMenu, $menuFont).Width
+    if ($wMain -gt $maxTextWidth) { $maxTextWidth = $wMain }
+    if ($wSub  -gt $maxTextWidth) { $maxTextWidth = $wSub }
+}
+$dynamicSideWidth = [Math]::Max(150, ($maxTextWidth + 20))
+
 $panelSideMenu = New-Object System.Windows.Forms.FlowLayoutPanel
 $panelSideMenu.FlowDirection = [System.Windows.Forms.FlowDirection]::TopDown
-$panelSideMenu.Width = 175
+$panelSideMenu.Width = $dynamicSideWidth
 $panelSideMenu.Height = 800
 $panelSideMenu.Dock = [System.Windows.Forms.DockStyle]::Left
 $panelSideMenu.BackColor = $Global:colorBgSideMenu
 $KrimsonForm.Controls.Add($panelSideMenu)
 
+
 # Logotyp överst i den nyskapade sidomenyn
 if ($logoImage -ne $null) {
     $pictureBoxLogo = New-Object System.Windows.Forms.PictureBox
-    $pictureBoxLogo.Margin = New-Object System.Windows.Forms.Padding(15, 15, 0, 20)
-    $pictureBoxLogo.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::AutoSize
+    $pictureBoxLogo.Size = New-Object System.Drawing.Size($dynamicSideWidth, ($logoImage.Height + 30))
+    $pictureBoxLogo.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::CenterImage
+    $pictureBoxLogo.Margin = New-Object System.Windows.Forms.Padding(0)
     $pictureBoxLogo.Image = $logoImage
     $pictureBoxLogo.Cursor = [System.Windows.Forms.Cursors]::Hand
     
@@ -521,7 +533,7 @@ foreach ($View in $Global:SortedViews) {
 
         # Växla synlighet på den klickade menyns underknappar, och stäng alla andra menyer
         foreach ($Control in $panelSideMenu.Controls) {
-            if ($Control -is [System.Windows.Forms.Button]) {
+            if ($Control.Tag -is [PSCustomObject]) {
                 if ($Control.Tag.MainMenu -eq $CurrentMenu) {
                     $Control.Visible = -not $Control.Visible
                     $IsNowExpanded = $Control.Visible
@@ -555,15 +567,19 @@ foreach ($View in $Global:SortedViews) {
 
     }
     
-    $btnMenu = New-Object System.Windows.Forms.Button
-    $btnMenu.Text = "  " + $View.SubMenu
-    $btnMenu.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-    $btnMenu.Size = New-Object System.Drawing.Size(155, 30)
-    $btnMenu.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btnMenu.FlatAppearance.BorderSize = 0
+    $btnMenu = New-Object System.Windows.Forms.Label
+    $btnMenu.Text = $View.SubMenu
+    $btnMenu.AutoSize = $false
+    $btnMenu.UseCompatibleTextRendering = $false
+    $btnMenu.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $btnMenu.Margin = New-Object System.Windows.Forms.Padding(12, 2, 0, 2)
+    $btnMenu.Padding = New-Object System.Windows.Forms.Padding(0)
+    $btnMenu.Cursor = [System.Windows.Forms.Cursors]::Hand
     $btnMenu.ForeColor = $Global:colorTextWhite
     $btnMenu.Font = New-Object System.Drawing.Font($Global:ThemeConfig.Typography.FontFamily, [float]$Global:ThemeConfig.Typography.FontSizeTitle)
-    $btnMenu.BackColor = $Global:ColorBgSideMenu
+    $textW = [System.Windows.Forms.TextRenderer]::MeasureText($View.SubMenu, $btnMenu.Font, [System.Drawing.Size]::Empty, [System.Windows.Forms.TextFormatFlags]::NoPadding).Width
+    $btnMenu.Size = New-Object System.Drawing.Size(($textW + 2), 29)
+    $btnMenu.BackColor = $Global:colorBgSideMenu
     $btnMenu.Visible = ($View.SubMenu -eq $View.MainMenu)
     $btnMenu.Tag = $View
     $panelSideMenu.Controls.Add($btnMenu)
@@ -587,7 +603,7 @@ foreach ($View in $Global:SortedViews) {
         # --- ÅTERSTÄLL MENYFÄRGER OCH KOLLAPSA UNDERMENY ---
         # 1. Återställ alla huvudrubriker (Label) och knappar (Button) till vit textfärg
         foreach ($Control in $panelSideMenu.Controls) {
-            if ($Control -is [System.Windows.Forms.Label] -or $Control -is [System.Windows.Forms.Button]) {
+            if ($Control -is [System.Windows.Forms.Label]) {
                 $Control.ForeColor = $Global:colorTextWhite
             }
         }
@@ -595,7 +611,7 @@ foreach ($View in $Global:SortedViews) {
         # 2. Om vi klickar på ett undermenyval (t.ex. Tickets), kollapsa alla underknappar under den huvudmenyn
         if ($ClickedView.SubMenu -ne $ClickedView.MainMenu) {
             foreach ($Control in $panelSideMenu.Controls) {
-                if ($Control -is [System.Windows.Forms.Button] -and $Control.Tag.MainMenu -eq $ClickedView.MainMenu) {
+                if ($Control.Tag -is [PSCustomObject] -and $Control.Tag.MainMenu -eq $ClickedView.MainMenu -and $Control.Tag.SubMenu -ne $ClickedView.MainMenu) {
                     $Control.Visible = $false
                 }
             }

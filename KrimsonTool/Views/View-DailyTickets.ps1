@@ -62,7 +62,7 @@ function Global:Show-DailyTickets {
 
     # Knappar förankrade till höger
     $btnFetch = New-Object System.Windows.Forms.Button
-    $btnFetch.Text = "Hämta Incidenter"
+    $btnFetch.Text = "Hämta ärenden"
     $btnFetch.Location = New-Object System.Drawing.Point(($panelWidth - 255), 33)
     $btnFetch.Size = New-Object System.Drawing.Size(145, 28)
     $btnFetch.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
@@ -166,15 +166,24 @@ function Global:Show-DailyTickets {
         try {
             if ($mode -eq "SQL") {
                 if ($cmbSupportGroup.Items.Count -le 2) {
-                    $dtGrp = Invoke-KrimsonSql -Query "SELECT DISTINCT ds.DisplayName FROM EnumType et WITH (NOLOCK) INNER JOIN DisplayStringView ds WITH (NOLOCK) ON et.EnumTypeId = ds.LTStringId WHERE et.ParentEnumTypeId = (SELECT EnumTypeId FROM EnumType WITH (NOLOCK) WHERE EnumTypeName = 'IncidentTierQueuesEnum') AND ds.LanguageCode = 'ENU' AND ds.DisplayName IS NOT NULL ORDER BY ds.DisplayName"
+                    $sqlGrp = "SELECT DISTINCT ds.DisplayName FROM EnumType et WITH (NOLOCK) INNER JOIN DisplayStringView ds WITH (NOLOCK) ON et.EnumTypeId = ds.LTStringId WHERE et.ParentEnumTypeId = (SELECT EnumTypeId FROM EnumType WITH (NOLOCK) WHERE EnumTypeName = 'IncidentTierQueuesEnum') AND ds.LanguageCode = 'ENU' AND ds.DisplayName IS NOT NULL ORDER BY ds.DisplayName"
+                    $dtGrp = Invoke-KrimsonSql -Query $sqlGrp
                     $cmbSupportGroup.Items.Clear(); [void]$cmbSupportGroup.Items.Add("Alla supportgrupper")
                     foreach ($r in $dtGrp.Rows) { [void]$cmbSupportGroup.Items.Add($r["DisplayName"]) }
                     if ($selGrp -and $cmbSupportGroup.Items.Contains($selGrp)) { $cmbSupportGroup.SelectedItem = $selGrp } else { $cmbSupportGroup.SelectedIndex = 0 }
                     $selGrp = [string]$cmbSupportGroup.SelectedItem
                 }
 
+                $dtCols = Invoke-KrimsonSql -Query "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'MT_System`$WorkItem`$Incident'"
+                $cols = @($dtCols.Rows | ForEach-Object { $_["COLUMN_NAME"] })
+                $cId   = ($cols | Where-Object { $_ -like "Id_*" } | Select-Object -First 1)
+                $cTit  = ($cols | Where-Object { $_ -like "Title_*" } | Select-Object -First 1)
+                $cStat = ($cols | Where-Object { $_ -like "Status_*" } | Select-Object -First 1)
+                $cPrio = ($cols | Where-Object { $_ -like "Priority_*" } | Select-Object -First 1)
+                $cTier = ($cols | Where-Object { $_ -like "TierQueue_*" } | Select-Object -First 1)
+
                 $grpWhere = if ($selGrp -and $selGrp -ne "Alla supportgrupper") { "AND dsTier.DisplayName = N'$($selGrp.Replace("'","''"))'" } else { "" }
-                $sqlInc = "SELECT i.Id_9A505725_E2F2_447F_271B_9B9F4F0D190C AS ID, i.Title_9691DD10_7211_C835_E3E7_6B38AF8B8104 AS Rubrik, ISNULL(dsStat.DisplayName, '') AS Status, ISNULL(CAST(i.Priority_B930B964_A1C4_0B5A_B2D1_BFBE9ECDC794 AS NVARCHAR(20)), '') AS Prio, ISNULL(u.DisplayName, '') AS Handlaggare, ISNULL(dsTier.DisplayName, '') AS Supportgrupp, bme.TimeAdded AS Skapad, bme.LastModified AS SistAndrad FROM MT_System`$WorkItem`$Incident i WITH (NOLOCK) INNER JOIN BaseManagedEntity bme WITH (NOLOCK) ON i.BaseManagedEntityId = bme.BaseManagedEntityId AND bme.IsDeleted = 0 LEFT JOIN DisplayStringView dsStat WITH (NOLOCK) ON i.Status_785407A9_729D_3A74_A383_575DB0CD50ED = dsStat.LTStringId AND dsStat.LanguageCode = 'ENU' LEFT JOIN DisplayStringView dsTier WITH (NOLOCK) ON i.TierQueue_1E9615C2_3386_2452_BA83_05B2169DF38C = dsTier.LTStringId AND dsTier.LanguageCode = 'ENU' LEFT JOIN Relationship rAss WITH (NOLOCK) ON rAss.SourceEntityId = bme.BaseManagedEntityId AND rAss.RelationshipTypeId = '15E577A3-6BF9-6713-4EAC-BA5A5B7C4722' AND rAss.IsDeleted = 0 LEFT JOIN BaseManagedEntity u WITH (NOLOCK) ON rAss.TargetEntityId = u.BaseManagedEntityId WHERE ISNULL(dsStat.DisplayName, '') NOT IN ('Closed', 'Resolved') $grpWhere ORDER BY bme.TimeAdded ASC"
+                $sqlInc = "SELECT i.[$cId] AS ID, i.[$cTit] AS Rubrik, ISNULL(dsStat.DisplayName, '') AS Status, ISNULL(CAST(i.[$cPrio] AS NVARCHAR(10)), '') AS Prio, ISNULL(dsTier.DisplayName, '') AS Supportgrupp, ISNULL(u.DisplayName, '') AS Handlaggare, b.TimeAdded AS Skapad, b.LastModified AS SistAndrad FROM [MT_System`$WorkItem`$Incident] i WITH (NOLOCK) INNER JOIN BaseManagedEntity b WITH (NOLOCK) ON i.BaseManagedEntityId = b.BaseManagedEntityId LEFT JOIN DisplayStringView dsStat WITH (NOLOCK) ON i.[$cStat] = dsStat.LTStringId AND dsStat.LanguageCode = 'ENU' LEFT JOIN DisplayStringView dsTier WITH (NOLOCK) ON i.[$cTier] = dsTier.LTStringId AND dsTier.LanguageCode = 'ENU' LEFT JOIN Relationship r WITH (NOLOCK) ON r.SourceEntityId = b.BaseManagedEntityId AND r.IsDeleted = 0 AND r.RelationshipTypeId = (SELECT RelationshipTypeId FROM RelationshipType WITH (NOLOCK) WHERE RelationshipTypeName = 'System.WorkItemAssignedToUser') LEFT JOIN BaseManagedEntity u WITH (NOLOCK) ON r.TargetEntityId = u.BaseManagedEntityId WHERE b.IsDeleted = 0 AND ISNULL(dsStat.DisplayName, '') NOT IN ('Closed', 'Resolved') $grpWhere ORDER BY b.TimeAdded DESC"
                 $dtRes = Invoke-KrimsonSql -Query $sqlInc
                 $analysts = New-Object System.Collections.Generic.HashSet[string]
                 foreach ($row in $dtRes.Rows) {
@@ -190,28 +199,79 @@ function Global:Show-DailyTickets {
             } else {
                 $regBase = "HKCU:\Software\KrimsonTools\Settings"
                 $actProf = (Get-ItemProperty "HKCU:\Software\KrimsonTools" -ErrorAction SilentlyContinue).LastActiveEnvironment
-                $scsmSrv = ((Get-ItemProperty "$regBase\MiljoProfiler\$actProf" -ErrorAction SilentlyContinue).SCSM_Server -split ',').Trim()
-                Write-KrimsonLog "Daily Tickets: Kör SMLets mot $scsmSrv..."
-                $incClass = Get-SCClass -Name "System.WorkItem.Incident$" -ComputerName $scsmSrv
-                $relAss   = Get-SCRelationshipClass -Name "System.WorkItemAssignedToUser$" -ComputerName $scsmSrv
-                $incs = Get-SCClassInstance -Class $incClass -ComputerName $scsmSrv | Where-Object { $_.Status.DisplayName -notin @("Closed", "Resolved") }
+                if (-not $actProf) { $actProf = (Get-ItemProperty "$regBase\Global" -ErrorAction SilentlyContinue).AktivProfil }
+                if (-not $actProf) { throw "Ingen aktiv miljöprofil är vald." }
+                $rawSrv  = (Get-ItemProperty "$regBase\MiljoProfiler\$actProf" -ErrorAction SilentlyContinue).SCSM_Server
+                $scsmSrv = ($rawSrv -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1)
+                if (-not $scsmSrv) { throw "SCSM_Server saknas för profilen '$actProf'." }
+
+                $modInfo = Get-Module -Name SMLets
+                Write-KrimsonLog "Daily Tickets: Kör SMLets (Modul: $($modInfo.Path)) mot [$scsmSrv] (Profil: $actProf)..."
+                if ($cmbSupportGroup.Items.Count -le 2) {
+                    Write-KrimsonLog "SMLets-fråga: Get-SCSMEnumeration -Name 'IncidentTierQueuesEnum' -ComputerName $scsmSrv"
+                    $rootEnum = Get-SCSMEnumeration -Name "IncidentTierQueuesEnum" -ComputerName $scsmSrv
+                    $enums = Get-SCSMEnumeration -ComputerName $scsmSrv | Where-Object { $_.Parent -and $_.Parent.Id -eq $rootEnum.Id } | Sort-Object DisplayName
+                    $cmbSupportGroup.Items.Clear(); [void]$cmbSupportGroup.Items.Add("Alla supportgrupper")
+                    foreach ($e in $enums) { if ($e.DisplayName) { [void]$cmbSupportGroup.Items.Add($e.DisplayName) } }
+                    if ($selGrp -and $cmbSupportGroup.Items.Contains($selGrp)) { $cmbSupportGroup.SelectedItem = $selGrp } else { $cmbSupportGroup.SelectedIndex = 0 }
+                    $selGrp = [string]$cmbSupportGroup.SelectedItem
+                }
+
+                Write-KrimsonLog "SMLets-fråga: Get-SCSMObject -Class 'System.WorkItem.Incident' -ComputerName $scsmSrv"
+                $incClass = Get-SCSMClass -Name "System.WorkItem.Incident$" -ComputerName $scsmSrv
+                $relAss   = Get-SCSMRelationshipClass -Name "System.WorkItemAssignedToUser$" -ComputerName $scsmSrv
+                $incs     = Get-SCSMObject -Class $incClass -ComputerName $scsmSrv | Where-Object { $_.Status.DisplayName -notin @("Closed", "Resolved") }
+                Write-KrimsonLog "SMLets svar: $($incs.Count) öppna incidenter hämtade från [$scsmSrv]."
+
+                $analysts = New-Object System.Collections.Generic.HashSet[string]
                 foreach ($inc in $incs) {
-                    $tier = $inc.TierQueue.DisplayName
+                    $tier = if ($inc.TierQueue.DisplayName) { $inc.TierQueue.DisplayName } elseif ($inc.TierQueue.Id) { (Get-SCSMEnumeration -Id $inc.TierQueue.Id -ComputerName $scsmSrv -ErrorAction SilentlyContinue).DisplayName } else { "" }
                     if ($selGrp -ne "Alla supportgrupper" -and $tier -ne $selGrp) { continue }
-                    $anaObj = Get-SCRelationshipInstance -BySource $inc -ComputerName $scsmSrv | Where-Object { $_.RelationshipId -eq $relAss.Id -and -not $_.IsDeleted } | Select-Object -First 1
+                    $anaObj = Get-SCSMRelationshipObject -BySource $inc -ComputerName $scsmSrv | Where-Object { $_.RelationshipId -eq $relAss.Id -and -not $_.IsDeleted } | Select-Object -First 1
                     $ana = if ($anaObj) { $anaObj.TargetObject.DisplayName } else { "" }
+                    if ($ana) { [void]$analysts.Add($ana) }
                     if ($selAna -ne "Alla handläggare" -and $ana -ne $selAna) { continue }
                     [void]$dtTickets.Rows.Add($inc.Id, $inc.Title, $inc.Status.DisplayName, $inc.Priority, $ana, $tier, $inc.TimeAdded, $inc.LastModified)
                 }
+                $cmbAnalyst.Items.Clear(); [void]$cmbAnalyst.Items.Add("Alla handläggare")
+                foreach ($a in ($analysts | Sort-Object)) { [void]$cmbAnalyst.Items.Add($a) }
+                if ($selAna -and $cmbAnalyst.Items.Contains($selAna)) { $cmbAnalyst.SelectedItem = $selAna } else { $cmbAnalyst.SelectedIndex = 0 }
             }
             Write-KrimsonLog "Daily Tickets: Hämtade $($dtTickets.Rows.Count) aktiva incidenter via $mode." -UpdateStatus
         } catch {
             Write-KrimsonLog "Daily Tickets FEL ($mode): $($_.Exception.Message)" -UpdateStatus
         } finally {
             $btnFetch.Enabled = $true
+            $btnFetch.ForeColor = $Global:colorTextWhite
+            $btnFetch.Refresh()
         }
     }.GetNewClosure())
 
+    # --- LADDA SUPPORTGRUPPER AUTOMATISKT VID START ---
+    $loadGroups = {
+        try {
+            $m = [string]$btnModeSwitch.Tag
+            if ($m -eq "SQL") {
+                $dtG = Invoke-KrimsonSql -Query "SELECT DISTINCT ds.DisplayName FROM EnumType et WITH (NOLOCK) INNER JOIN DisplayStringView ds WITH (NOLOCK) ON et.EnumTypeId = ds.LTStringId WHERE et.ParentEnumTypeId = (SELECT EnumTypeId FROM EnumType WITH (NOLOCK) WHERE EnumTypeName = 'IncidentTierQueuesEnum') AND ds.LanguageCode = 'ENU' AND ds.DisplayName IS NOT NULL ORDER BY ds.DisplayName"
+                $cmbSupportGroup.Items.Clear(); [void]$cmbSupportGroup.Items.Add("Alla supportgrupper")
+                foreach ($r in $dtG.Rows) { [void]$cmbSupportGroup.Items.Add($r["DisplayName"]) }
+            } else {
+                $rb = "HKCU:\Software\KrimsonTools\Settings"
+                $ap = (Get-ItemProperty "HKCU:\Software\KrimsonTools" -ErrorAction SilentlyContinue).LastActiveEnvironment
+                if (-not $ap) { $ap = (Get-ItemProperty "$rb\Global" -ErrorAction SilentlyContinue).AktivProfil }
+                $srv = ((Get-ItemProperty "$rb\MiljoProfiler\$ap" -ErrorAction SilentlyContinue).SCSM_Server -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1)
+                if ($srv) {
+                    $rootE = Get-SCSMEnumeration -Name "IncidentTierQueuesEnum" -ComputerName $srv
+                    $enums = Get-SCSMEnumeration -ComputerName $srv | Where-Object { $_.Parent -and $_.Parent.Id -eq $rootE.Id } | Sort-Object DisplayName
+                    $cmbSupportGroup.Items.Clear(); [void]$cmbSupportGroup.Items.Add("Alla supportgrupper")
+                    foreach ($e in $enums) { if ($e.DisplayName) { [void]$cmbSupportGroup.Items.Add($e.DisplayName) } }
+                }
+            }
+            if ($defaultGroup -and $cmbSupportGroup.Items.Contains($defaultGroup)) { $cmbSupportGroup.SelectedItem = $defaultGroup } else { $cmbSupportGroup.SelectedIndex = 0 }
+        } catch {
+            Write-KrimsonLog "Daily Tickets: Kunde inte förladda supportgrupper: $($_.Exception.Message)"
+        }
+    }.GetNewClosure()
+
+    & $loadGroups
 }
-
-

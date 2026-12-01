@@ -14,26 +14,6 @@ $ViewsFolder  = Join-Path $ScriptRoot "Views"
 $LogoJsonPath = Join-Path $ConfigFolder "Logo.json"
 $Global:ThemeJsonPath = Join-Path $ConfigFolder "Theme.json"
 
-# --- LÅS IN LOKAL SMLETS-MODUL (INGEN SYSTEM-FALLBACK) ---
-$localSMLetsPath = Join-Path $ScriptRoot "SMLets\SMLets.psd1"
-if (-not (Test-Path $localSMLetsPath)) {
-    $localSMLetsPath = Join-Path $ScriptRoot "SMLets\SMLets.psm1"
-}
-
-if (Test-Path $localSMLetsPath) {
-    Get-Module -Name SMLets | Remove-Module -Force -ErrorAction SilentlyContinue
-    Import-Module -Name $localSMLetsPath -Force -Global -ErrorAction Stop
-    $Global:LocalSMLetsLoaded = $true
-} else {
-    $Global:LocalSMLetsLoaded = $false
-    [System.Windows.Forms.MessageBox]::Show(
-        "Kunde inte hitta lokal SMLets i:" + [Environment]::NewLine + "$ScriptRoot\SMLets\" + [Environment]::NewLine + [Environment]::NewLine + "Verktyget kräver den lokala SMLets-modulen.",
-        "SMLets saknas",
-        [System.Windows.Forms.MessageBoxButtons]::OK,
-        [System.Windows.Forms.MessageBoxIcon]::Warning
-    )
-}
-
 function Global:Invoke-KrimsonSql {
     param(
         [Parameter(Mandatory=$true)][string]$Query,
@@ -60,6 +40,7 @@ function Global:Invoke-KrimsonSql {
     }
 
     Write-KrimsonLog "Kör SQL mot [$SqlServer].[$Database] (Profil: $ProfileName)..."
+    Write-KrimsonLog "SQL-fråga: $Query"
     $connStr = "Server=$SqlServer;Database=$Database;Integrated Security=True;TrustServerCertificate=True;Connection Timeout=3;"
     $conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
     $cmd  = New-Object System.Data.SqlClient.SqlCommand($Query, $conn)
@@ -111,6 +92,39 @@ function Global:Write-KrimsonLog {
             Add-Content -Path $gCfg.LogFilePath -Value $logLine -Encoding UTF8 -ErrorAction SilentlyContinue
         } catch {}
     }
+}
+
+# --- LÄS IN LOKAL SMLETS-MODUL & DLL:ER (LÄGG EFTER Write-KrimsonLog, RAD 114) ---
+$localSMLetsDir  = Join-Path $ScriptRoot "SMLets"
+$localSMLetsPath = Join-Path $localSMLetsDir "SMLets.psd1"
+if (-not (Test-Path $localSMLetsPath)) {
+    $localSMLetsPath = Join-Path $localSMLetsDir "SMLets.psm1"
+}
+
+if (Test-Path $localSMLetsPath) {
+    foreach ($dllName in @("Microsoft.EnterpriseManagement.Core.dll", "Microsoft.EnterpriseManagement.ServiceManager.dll")) {
+        $dllFull = Join-Path $localSMLetsDir $dllName
+        if (Test-Path $dllFull) {
+            $asm = [System.Reflection.Assembly]::LoadFrom($dllFull)
+            Write-KrimsonLog "Laddade lokal DLL: $($asm.Location)"
+        } else {
+            Write-KrimsonLog "VARNING: Saknar lokal DLL i SMLets-mappen: $dllFull"
+        }
+    }
+
+    Get-Module -Name SMLets | Remove-Module -Force -ErrorAction SilentlyContinue
+    $Global:SMDIR = $localSMLetsDir
+    $Global:SMDLL = $localSMLetsDir
+    $Global:SMLets_OOB = $true
+
+    Import-Module -Name $localSMLetsPath -Force -Global -ErrorAction Stop
+    $loadedMod = Get-Module -Name SMLets
+    $Global:LocalSMLetsLoaded = $true
+    Write-KrimsonLog "Laddade SMLets v$($loadedMod.Version) från: $($loadedMod.Path)"
+} else {
+    $Global:LocalSMLetsLoaded = $false
+    Write-KrimsonLog "KRITISKT FEL: Kunde inte hitta lokal SMLets i $localSMLetsDir"
+    [System.Windows.Forms.MessageBox]::Show("Kunde inte hitta lokal SMLets i:`n$localSMLetsDir", "Saknad modul", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
 }
 
 function Global:Show-KrimsonLogView {

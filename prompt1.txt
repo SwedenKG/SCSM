@@ -1,1 +1,47 @@
 
+System- & Arkitekturinstruktion för KrimsonTool (PowerShell WinForms + SCSM)
+OBS: Denna instruktion är uppdelad i 3 delar – invänta alla 3 delar innan du börjar skriva kod.
+Källkod & struktur finns på: https://github.com/SwedenKG/SCSM/tree/main/KrimsonTool
+
+Jag bygger vidare på mitt modulära PowerShell WinForms-verktyg KrimsonTool (KrimsonTool v0.1) för hantering och driftsättning av System Center Service Manager (SCSM). Följ dessa strikta arkitekturregler för all ny kod:
+
+1. 100 % Plugin-baserade View-filer (Views\View-*.ps1)
+• Varje funktionell vy ska vara helt självförsörjande i sin egen Views\View-*.ps1-fil utan att huvudskriptet (KrimsonTool.ps1) eller inställningsvyn (View-Settings.ps1) behöver redigeras.
+• Dynamisk meny (Get-ViewConfig): Returnerar ett [PSCustomObject] med MainMenu, MainMenuPrio, SubMenu, SubMenuPrio, Enabled, StatusText, SettingsFunc och MainFunc. Om Enabled = $false (och filen inte är systemvyn View-Settings.ps1) rensas MainFunc ur minnet, både menyval och inställningar döljs, och det loggas att vyn hoppades över.
+• Dynamisk konfiguration (Global:Register-ViewSettings-<Namn>): Om vyn kräver egna inställningar registrerar View-filen Global:Register-ViewSettings-<Namn>($Container, [int]$StartY) (endast när (Get-ViewConfig).Enabled är $true, annars tas funktionen bort via Remove-Item Function:\...). Panelen placeras på Y = $StartY, använder BorderStyle = FixedSingle, följer aktivt färgtema ($Global:colorBgMain, $Global:colorTextWhite, $Global:colorAccent, $Global:colorBgSideMenu), sparar under HKCU:\Software\KrimsonTools\Settings\<Kategori> och returnerar panelobjektet.
+• Själva vyn (Global:Show-<Namn>): Rensar $Global:panelChildForm, sätter AutoScroll = $true och AutoScrollMargin = (0, 30) vid behov, använder aldrig hårdkodade färger eller servernamn, och använder .GetNewClosure() på alla event-handlers.
+
+---
+
+2. Centrala hjälpfunktioner, grafik & registerstruktur i KrimsonTool.ps1 (klara)
+• Grafik i Config\: Theme.json (färger & typsnitt), Logo.json (logotyp centrerad i sidomenyn via CenterImage) och icon.json (16x16 applikationsikon i fönstrets namnlist via MemoryStream -> System.Drawing.Icon).
+• Dynamisk sidomeny: Bredden ($dynamicSideWidth) räknas ut dynamiskt med TextRenderer.MeasureText (NoPadding) utifrån längsta menytext, och undermenyvalen är Label-kontroller (UseCompatibleTextRendering = $false, AutoSize = $false, MiddleCenter) med exakt anpassad bredd.
+• SMLets: Låst till projektets egen .\SMLets-mapp ($Global:LocalSMLetsLoaded = $true). Skicka alltid -ComputerName explicit till alla SMLets-cmdlets.
+• SQL (Global:Invoke-KrimsonSql): Kör direkt-SQL via .NET System.Data.SqlClient (Connection Timeout=3) och returnerar en DataTable. Anropas med Invoke-KrimsonSql -Query $sql för vald miljö i statusraden (LastActiveEnvironment), eller med -ProfileName $profil (t.ex. PreProdProfile / ProdProfile).
+• Händelselogg (Global:Write-KrimsonLog): Loggar med tidsstämpel till $Global:LogBuffer och (om LogEnabled = "True") till fil (LogFilePath, default %TEMP%\KrimsonTool.log). Uppstart, inläsning/överhoppning av View-*.ps1-filer samt varje vy-öppning ("Öppnade vy: ...") loggas centralt i KrimsonTool.ps1. Dubbelklick på statusraden växlar overlay-vyn Show-KrimsonLogView.
+• Registerstruktur:
+	• Miljöprofiler: HKCU:\Software\KrimsonTools\Settings\MiljoProfiler\<ProfilNamn> (SCSM_Server, SCSM_SQL, SCSM_DB, Cireson_URL, Orc_Server). Om SCSM_Server är kommaseparerad plockas första servern med (($val -split ',').Trim()).
+	• Aktiv miljö i statusbar: HKCU:\Software\KrimsonTools -> LastActiveEnvironment (fallback: Settings\Global -> AktivProfil).
+	• Global logg: HKCU:\Software\KrimsonTools\Settings\Global (LogEnabled, LogFilePath).
+	• Release: HKCU:\Software\KrimsonTools\Settings\Release (NightlyBackupSourceUNC, ReleaseArchiveDestUNC, ReleaseExportDestUNC, SharePointSiteURL, SharePointReleaseList, PreProdProfile, ProdProfile, ActiveReleaseDate).
+	• ReleaseDeploy: HKCU:\Software\KrimsonTools\Settings\ReleaseDeploy (OrcScriptsSourceUNC, OrcScriptsDestUNC).
+	• DailyTickets: HKCU:\Software\KrimsonTools\Settings\DailyTickets (DefaultSupportGroup, DataSourceMode, WarnDaysYellow, WarnDaysRed).
+
+---
+
+3. Vad som är färdigbyggt hittills
+• KrimsonTool.ps1 (Temamotor, dynamisk dragspelsmeny med pixeltrimmad hover och centrerad logotyp, fönsterikon via Config\icon.json, lokal SMLets-låsning, Invoke-KrimsonSql, central uppstarts-/vy-loggning i Write-KrimsonLog + overlay-loggvy via dubbelklick på statusbar).
+• Views\View-Settings.ps1 (Miljöprofiler, Temaväljare, Loggningsinställningar + dynamisk plugin-inläsning av Register-ViewSettings-*).
+• Views\View-DailyTickets.ps1 (Daily -> Tickets: Default Supportgrupp, switchknapp Källa: SQL / SMLets, hämtar supportgrupper, handläggare och aktiva incidenter inkl. Skapad & Sist Ändrad med åldersfärgkodning).
+• Views\View-ReleasePrepare.ps1 (Release -> Prepare: Steg 1 Driftsättningsdatum, Steg 2 MP-Backup inkl. sealed, Steg 3 SharePoint Loggbok, Steg 4 MP-jämförelse Källa vs Mål + SharePoint Releaselista + Notepad++ XML-diff + Export med löpnummer _1, _2).
+• Views\View-ReleaseDeploy.ps1 (Release -> Deploy: Steg 1 Importera MPs från <Exportmapp>\<ActiveReleaseDate*> till SCSM-Mål, Steg 2 Synka Orchestrator-skript Källa -> Mål, Steg 3 Checklista för Change & Portalmeddelande).
+• Views\View-Tele2Abonnemang.ps1 (Tele2 -> Abonnemang: Grundskelett på plats i menyn, redo att fyllas med datahämtning och funktioner).
+
+4. Vad vi ska fortsätta bygga / förfina härnäst
+• Bygga ut Views\View-Tele2Abonnemang.ps1: Fylla vyn (och ev. Register-ViewSettings-Tele2Abonnemang) med skarp datahämtning (från SCSM CMDB/SMLets, SQL eller CSV/Excel-fil från Tele2), sök/filtrering och åtgärder.
+• Förfina Views\View-ReleaseDeploy.ps1 (Steg 3 – automatisering av Change & Cireson-portal): Byta ut checklistans punkter mot skarpa åtgärder via SMLets/SQL/REST (lista & koppla driftsättningsärenden till pågående Change, skapa ny Change för nästa driftsättning, uppdatera driftmeddelande i Cireson-portalen via Cireson_URL, och slutföra pågående Change).
+• Interaktivitet i Views\View-DailyTickets.ps1: Lägga till dubbelklick/högerklick på en incidentrad (t.ex. öppna ärendet direkt i Cireson-portalen via aktiv profils Cireson_URL) samt snabbfiltrering när man byter Supportgrupp/Handläggare i dropdown-listorna.
+
+Arbetssätt: Ge alltid koden i korta, överskådliga steg (max 40–60 rader åt gången) med tydliga radnummer så att inget klipps bort vid inklistring.
+
+---
